@@ -4,7 +4,7 @@ Repository for FrontConsent, a WordPress plugin providing a GDPR/ePrivacy-compli
 
 ## Functionalities
 
-- **Cookie Notice** — configurable cookie consent banner (bar/box/popup) that gates Google Tag Manager, GA4, and supported tracking integrations (Clientify, Brevo, ChatGPT Ads) behind consent, with Google Consent Mode v2 support for compatibility with Google Site Kit and other analytics plugins.
+- **Cookie Notice** — configurable cookie consent banner (bar/box/popup) that gates Google Tag Manager, GA4, and supported tracking integrations (Clientify, Brevo, ChatGPT Ads) behind consent, with Google Consent Mode v2 support for compatibility with Google Site Kit and other analytics plugins. The default state waits 500 ms for the visitor's decision (`wait_for_update`) and redacts ad click identifiers while ads storage is denied (`ads_data_redaction`); URL passthrough is off. Filters: `frcn_cookie_notice_consent_mode_wait_for_update`, `frcn_cookie_notice_consent_mode_ads_data_redaction`, `frcn_cookie_notice_consent_mode_url_passthrough`.
 - **Cookieless video embeds** — YouTube iframes are switched to `youtube-nocookie.com` and Vimeo iframes get `dnt=1`, so embedded videos set no cookies before consent (filter `frcn_privacy_enhanced_embeds`).
 - **Acceptance stats** — aggregate accepted/rejected counter on the settings page.
 - **Migration from FrontBlocks** — automatically imports settings and stats from FrontBlocks Site Tools' bundled Cookie Notice module, which FrontConsent replaces.

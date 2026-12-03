@@ -123,6 +123,49 @@ class CookieNotice {
 	}
 
 	/**
+	 * Extra Google Consent Mode settings sent with the default state:
+	 *
+	 * - wait_for_update: milliseconds Google tags wait for the visitor's
+	 *   stored or new decision before sending their first hit, so a tag that
+	 *   loads before this plugin's update still uses the right state.
+	 * - ads_data_redaction: while ad_storage is denied, ad click identifiers
+	 *   are removed from Google Ads and Floodlight requests.
+	 * - url_passthrough: while storage is denied, click identifiers (gclid,
+	 *   dclid…) are passed in the URL of internal links instead. Off by
+	 *   default: it changes the site's URLs.
+	 *
+	 * @return array{wait_for_update: int, ads_data_redaction: bool, url_passthrough: bool}
+	 */
+	public static function get_consent_mode_settings() {
+		/**
+		 * Filters the milliseconds Google tags wait for a consent update. 0 disables it.
+		 *
+		 * @param int $milliseconds Default 500.
+		 */
+		$wait_for_update = (int) apply_filters( 'frcn_cookie_notice_consent_mode_wait_for_update', 500 );
+
+		/**
+		 * Filters whether ad click identifiers are redacted while ad_storage is denied.
+		 *
+		 * @param bool $redact Default true.
+		 */
+		$ads_data_redaction = (bool) apply_filters( 'frcn_cookie_notice_consent_mode_ads_data_redaction', true );
+
+		/**
+		 * Filters whether click identifiers are passed through internal link URLs while storage is denied.
+		 *
+		 * @param bool $passthrough Default false.
+		 */
+		$url_passthrough = (bool) apply_filters( 'frcn_cookie_notice_consent_mode_url_passthrough', false );
+
+		return array(
+			'wait_for_update'    => max( 0, $wait_for_update ),
+			'ads_data_redaction' => $ads_data_redaction,
+			'url_passthrough'    => $url_passthrough,
+		);
+	}
+
+	/**
 	 * Cookie names deleted client-side when the visitor rejects or withdraws
 	 * consent. An entry ending in '*' matches every cookie starting with that
 	 * prefix. Covers the tags FrontConsent loads itself (GTM/GA4, Brevo) plus
@@ -487,6 +530,8 @@ class CookieNotice {
 			false
 		);
 
+		$consent_mode = self::get_consent_mode_settings();
+
 		wp_localize_script(
 			'frontconsent-cookie-notice',
 			'frcnCookieNotice',
@@ -509,6 +554,13 @@ class CookieNotice {
 				'isPolicyPage'   => $this->is_policy_page(),
 				'homeUrl'        => home_url( '/' ),
 				'purgeCookies'   => self::get_purge_cookie_patterns(),
+				// Same settings the wp_head default uses, for the CSP fallback
+				// in setConsentModeDefault().
+				'consentMode'    => array(
+					'waitForUpdate'    => $consent_mode['wait_for_update'],
+					'adsDataRedaction' => $consent_mode['ads_data_redaction'],
+					'urlPassthrough'   => $consent_mode['url_passthrough'],
+				),
 			)
 		);
 
@@ -847,7 +899,11 @@ class CookieNotice {
 	 * @return void
 	 */
 	public function render_consent_mode_default() {
-		$cookie_name = $this->get_cookie_name();
+		$cookie_name        = $this->get_cookie_name();
+		$consent_mode       = self::get_consent_mode_settings();
+		$wait_for_update    = $consent_mode['wait_for_update'] > 0 ? 'state.wait_for_update = ' . (int) $consent_mode['wait_for_update'] . ';' : '';
+		$ads_data_redaction = $consent_mode['ads_data_redaction'] ? "gtag( 'set', 'ads_data_redaction', true );" : '';
+		$url_passthrough    = $consent_mode['url_passthrough'] ? "gtag( 'set', 'url_passthrough', true );" : '';
 
 		$code = "
 		window.dataLayer = window.dataLayer || [];
@@ -904,7 +960,11 @@ class CookieNotice {
 				};
 			}
 
+			// Added last, so an add-on's state above keeps it too.
+			{$wait_for_update}
 			gtag( 'consent', 'default', state );
+			{$ads_data_redaction}
+			{$url_passthrough}
 		} )();
 		";
 

@@ -384,7 +384,23 @@
 			};
 		}
 
+		var consentMode = frcnCookieNotice.consentMode || {};
+		var waitForUpdate = parseInt(consentMode.waitForUpdate, 10);
+
+		// Added last, so an add-on's state above keeps it too.
+		if (waitForUpdate > 0) {
+			state.wait_for_update = waitForUpdate;
+		}
+
 		window.gtag('consent', 'default', state);
+
+		if (consentMode.adsDataRedaction && '0' !== consentMode.adsDataRedaction) {
+			window.gtag('set', 'ads_data_redaction', true);
+		}
+
+		if (consentMode.urlPassthrough && '0' !== consentMode.urlPassthrough) {
+			window.gtag('set', 'url_passthrough', true);
+		}
 	}
 
 	function requestTrackingIfNeeded() {
