@@ -86,6 +86,14 @@ class CookieNotice {
 			add_filter( 'rocket_delay_js_exclusions', array( $this, 'exclude_from_wp_rocket_delay_js' ) );
 		}
 
+		if ( $this->is_enabled() ) {
+			// WP Consent API: other plugins ask wp_has_consent() whether they
+			// may set cookies. Not limited to the frontend, since that check
+			// also runs in AJAX and REST requests.
+			add_filter( 'wp_get_consent_type', array( $this, 'filter_wp_consent_type' ) );
+			add_filter( 'wp_has_consent', array( $this, 'filter_wp_has_consent' ), 10, 2 );
+		}
+
 		// The endpoints must stay available for logged-out and logged-in visitors alike.
 		add_action( 'wp_ajax_frcn_log_cookie_consent', array( $this, 'log_consent_callback' ) );
 		add_action( 'wp_ajax_nopriv_frcn_log_cookie_consent', array( $this, 'log_consent_callback' ) );
@@ -188,7 +196,9 @@ class CookieNotice {
 	 * Delayed until the first scroll or click, the banner's buttons do nothing
 	 * on that first click, a returning visitor's Consent Mode "granted" reaches
 	 * the tags after they have already fired, and leftover tracking cookies are
-	 * not cleared. Each pattern is matched against the whole <script> tag.
+	 * not cleared. The WP Consent API's script is excluded too: delayed, it
+	 * is missing when the visitor decides, so the decision never reaches it.
+	 * Each pattern is matched against the whole <script> tag.
 	 *
 	 * @param string[] $exclusions WP Rocket delay JS exclusion patterns.
 	 * @return string[]
@@ -204,6 +214,10 @@ class CookieNotice {
 				'frontconsent-consent-mode-default',
 				'frontconsent-consent-bootstrap',
 				'frcnCookieNotice',
+				// The WP Consent API's own script and its localized data: the
+				// banner copies each decision into it as soon as it is made.
+				'/wp-consent-api/assets/js/',
+				'wp-consent-api-js',
 			)
 		);
 	}
@@ -327,6 +341,61 @@ class CookieNotice {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Report FrontConsent's consent type to the WP Consent API.
+	 *
+	 * Nothing that needs consent runs before the visitor accepts, so it is
+	 * always opt-in.
+	 *
+	 * @return string
+	 */
+	public function filter_wp_consent_type() {
+		return 'optin';
+	}
+
+	/**
+	 * Answer the WP Consent API's wp_has_consent() from FrontConsent's own
+	 * decision rather than from the API's wp_consent_* cookies, which the
+	 * browser only writes once the page's script has run.
+	 *
+	 * Functional cookies never need consent. The other categories follow the
+	 * same tracking consent filter as the rest of the plugin; when an add-on
+	 * reports separate categories (a map such as array( 'analytics' => true,
+	 * 'marketing' => false )), statistics follows analytics, marketing
+	 * follows marketing, and preferences needs either of them.
+	 *
+	 * @param bool   $has_consent Whether the API found consent in its own cookie.
+	 * @param string $category    WP Consent API category: functional, preferences, statistics, statistics-anonymous or marketing.
+	 * @return bool
+	 */
+	public function filter_wp_has_consent( $has_consent, $category ) {
+		if ( 'functional' === $category ) {
+			return true;
+		}
+
+		$has_tracking_consent = (bool) apply_filters( 'frcn_cookie_notice_has_tracking_consent', 'accepted' === $this->get_consent() );
+
+		if ( ! $has_tracking_consent ) {
+			return false;
+		}
+
+		$allowed_categories = apply_filters( 'frcn_cookie_notice_allowed_tracking_categories', null );
+
+		if ( ! is_array( $allowed_categories ) ) {
+			return true;
+		}
+
+		if ( 'statistics' === $category || 'statistics-anonymous' === $category ) {
+			return ! empty( $allowed_categories['analytics'] );
+		}
+
+		if ( 'marketing' === $category ) {
+			return ! empty( $allowed_categories['marketing'] );
+		}
+
+		return ! empty( $allowed_categories['analytics'] ) || ! empty( $allowed_categories['marketing'] );
 	}
 
 	/**

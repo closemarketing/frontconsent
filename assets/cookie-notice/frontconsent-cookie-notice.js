@@ -169,6 +169,55 @@
 		document.dispatchEvent(event);
 	}
 
+	/**
+	 * Copy the visitor's decision into the WP Consent API, when that plugin
+	 * is active, so plugins checking wp_has_consent() in the browser follow
+	 * it too. Runs on every page load as well, which also covers a visitor
+	 * who decided before the API was installed. wp_set_consent() only
+	 * notifies listeners when a value actually changes.
+	 */
+	function syncWpConsentApi() {
+		if (typeof window.wp_set_consent !== 'function') {
+			return;
+		}
+
+		var accepted = readCookie(frcnCookieNotice.cookieName) === 'accepted';
+		var statistics = accepted;
+		var marketing = accepted;
+
+		// An add-on tracking per-category consent describes it through the
+		// same Consent Mode state it sends to Google, which takes precedence
+		// over the binary cookie exactly as in setConsentModeDefault(): a
+		// partial choice (e.g. Analytics only) is stored there as 'rejected'.
+		if (typeof window.frcnCookieNoticeConsentModeState === 'function') {
+			var state = window.frcnCookieNoticeConsentModeState();
+
+			if (state) {
+				statistics = state.analytics_storage === 'granted';
+				marketing = state.ad_storage === 'granted';
+			}
+		}
+
+		if (typeof window.frcnCookieNoticeIsConsentStale === 'function' && window.frcnCookieNoticeIsConsentStale()) {
+			statistics = false;
+			marketing = false;
+		}
+
+		var values = {
+			functional: 'allow',
+			preferences: statistics || marketing ? 'allow' : 'deny',
+			statistics: statistics ? 'allow' : 'deny',
+			'statistics-anonymous': statistics ? 'allow' : 'deny',
+			marketing: marketing ? 'allow' : 'deny'
+		};
+
+		window.wp_consent_type = 'optin';
+
+		Object.keys(values).forEach(function (category) {
+			window.wp_set_consent(category, values[category]);
+		});
+	}
+
 	function defineActivateGatedHelper() {
 		window.frcnCookieNoticeActivateGated = window.frcnCookieNoticeActivateGated || function (allowedCategories) {
 			if (allowedCategories && !allowedCategories.analytics) {
@@ -463,6 +512,7 @@
 			// PRO per-category cookie) deletes it here, before the purge below
 			// and the reload, so nothing it granted survives the withdrawal.
 			dispatchDocumentEvent('frcnCookieConsentWithdrawn', null);
+			syncWpConsentApi();
 			// Deny before purging: this click is itself a tracked event, and
 			// Google Analytics would otherwise rewrite its _ga_* cookies right
 			// after the purge below, while the page is still granted.
@@ -505,6 +555,10 @@
 
 		requestTrackingIfNeeded();
 		setUpReopenTrigger();
+		// Also callable by an add-on that records a decision outside this
+		// banner's buttons (e.g. a per-category preferences dialog).
+		window.frcnCookieNoticeSyncWpConsentApi = syncWpConsentApi;
+		syncWpConsentApi();
 
 		// Without an acceptance nothing may be stored, so clear tracking
 		// cookies on every page view. This covers a rejected visitor carrying
@@ -683,6 +737,9 @@
 			hideBanner();
 			setUpReopenTrigger();
 			dispatchConsentEvent(decision);
+			// After the event: an add-on with per-category consent writes its
+			// own cookie in its listener, and the sync reads that cookie.
+			syncWpConsentApi();
 			logDecision(decision);
 
 			if (decision === 'accepted') {

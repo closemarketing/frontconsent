@@ -86,6 +86,20 @@ class CookieNoticeWpRocketTest extends TestCase {
 	}
 
 	/**
+	 * The WP Consent API's script and its localized data are excluded, so the
+	 * banner can copy a decision into it; plugins reading the API are not.
+	 *
+	 * @return void
+	 */
+	public function test_wp_consent_api_script_is_excluded() {
+		$patterns = $this->cookie_notice->exclude_from_wp_rocket_delay_js( array() );
+
+		$this->assertTrue( $this->is_excluded( '<script src="https://example.com/wp-content/plugins/wp-consent-api/assets/js/wp-consent-api.min.js?ver=2.1.0" id="wp-consent-api-js"></script>', $patterns ) );
+		$this->assertTrue( $this->is_excluded( '<script id="wp-consent-api-js-extra">var consent_api = {"consent_type":"optin"};</script>', $patterns ) );
+		$this->assertFalse( $this->is_excluded( '<script src="https://example.com/wp-content/plugins/woocommerce/assets/js/frontend/wp-consent-api-integration.min.js" id="wp-consent-api-integration-js"></script>', $patterns ) );
+	}
+
+	/**
 	 * The patterns must not be so broad that they exclude unrelated scripts.
 	 *
 	 * @return void
