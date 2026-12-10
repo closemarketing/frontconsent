@@ -86,6 +86,12 @@ class CookieNotice {
 			add_filter( 'rocket_delay_js_exclusions', array( $this, 'exclude_from_wp_rocket_delay_js' ) );
 		}
 
+		// Outside the ! is_admin() check: PixelYourSite also asks from admin-ajax.php
+		// requests, e.g. before sending a server-side event.
+		if ( $this->is_enabled() ) {
+			add_filter( 'pys_check_consent_by_gdpr', array( $this, 'filter_pixelyoursite_consent' ), 10, 2 );
+		}
+
 		// The endpoints must stay available for logged-out and logged-in visitors alike.
 		add_action( 'wp_ajax_frcn_log_cookie_consent', array( $this, 'log_consent_callback' ) );
 		add_action( 'wp_ajax_nopriv_frcn_log_cookie_consent', array( $this, 'log_consent_callback' ) );
@@ -106,6 +112,12 @@ class CookieNotice {
 	 * Script handles that set analytics/attribution cookies on their own and
 	 * must therefore wait for consent. WooCommerce's order attribution
 	 * (sourcebuster) writes its `sbjs_*` cookies on every first page view.
+	 * PixelYourSite's 'pys' script loads every pixel it manages (Meta, GA,
+	 * Pinterest, Bing...) and sets its own `pys_*` cookies. Its helper
+	 * libraries are held back with it, so they still run before it: a page
+	 * optimizer that delays scripts until the first interaction (e.g. WP
+	 * Rocket's "Delay JavaScript execution") would otherwise hold them back
+	 * after 'pys' already ran, and it fails without them.
 	 *
 	 * @return string[]
 	 */
@@ -117,7 +129,7 @@ class CookieNotice {
 		 *
 		 * @param string[] $handles Registered script handles.
 		 */
-		$handles = apply_filters( 'frcn_cookie_notice_gated_script_handles', array( 'sourcebuster-js', 'wc-order-attribution' ) );
+		$handles = apply_filters( 'frcn_cookie_notice_gated_script_handles', array( 'sourcebuster-js', 'wc-order-attribution', 'jquery-bind-first', 'js-cookie-pys', 'js-sha256', 'pys' ) );
 
 		return is_array( $handles ) ? array_map( 'strval', $handles ) : array();
 	}
@@ -151,6 +163,11 @@ class CookieNotice {
 			'oaiq_*',
 			// WooCommerce order attribution (sourcebuster).
 			'sbjs_*',
+			// PixelYourSite.
+			'pys_*',
+			'pysTrafficSource',
+			'last_pys*',
+			'pbid',
 		);
 
 		/**
@@ -180,6 +197,38 @@ class CookieNotice {
 		$tag = preg_replace( '/\stype=(["\'])[^"\']*\1/i', '', (string) $tag );
 
 		return preg_replace( '/^<script\b/i', '<script type="text/plain" data-frcn-consent="analytics"', (string) $tag, 1 );
+	}
+
+	/**
+	 * Tell PixelYourSite whether a pixel may fire, from the visitor's decision.
+	 *
+	 * The 'pys' script is already held back until consent (see
+	 * get_gated_script_handles()). This covers what PixelYourSite does on the
+	 * server, such as Meta Conversions API events: without a consent plugin it
+	 * recognises, it treats every pixel as consented.
+	 *
+	 * The visitor's decision goes through the same
+	 * 'frcn_cookie_notice_has_tracking_consent' filter as the tracking config,
+	 * so an add-on that grants consent there (e.g. FrontConsent PRO's
+	 * per-category choice or its logged-in role bypass) also lets these
+	 * events through.
+	 *
+	 * @param bool   $consented Consent status PixelYourSite resolved.
+	 * @param string $pixel     PixelYourSite pixel slug, e.g. 'facebook', 'ga', 'bing'.
+	 * @return bool
+	 */
+	public function filter_pixelyoursite_consent( $consented, $pixel = '' ) {
+		/** This filter is documented in includes/Frontend/CookieNotice.php */
+		$has_tracking_consent = (bool) apply_filters( 'frcn_cookie_notice_has_tracking_consent', 'accepted' === $this->get_consent() );
+		$allowed              = (bool) $consented && $has_tracking_consent;
+
+		/**
+		 * Filters whether a PixelYourSite pixel may fire for this visitor.
+		 *
+		 * @param bool   $allowed Whether the visitor accepted cookies.
+		 * @param string $pixel   PixelYourSite pixel slug.
+		 */
+		return (bool) apply_filters( 'frcn_cookie_notice_pixelyoursite_consent', $allowed, (string) $pixel );
 	}
 
 	/**

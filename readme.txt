@@ -54,9 +54,13 @@ Yes. If its settings are found, FrontConsent shows an "Import settings" button o
 
 Yes. WooCommerce's order attribution scripts (`sourcebuster-js` and `wc-order-attribution`) set `sbjs_*` cookies on the first page view, so FrontConsent keeps them inert and runs them only after the visitor accepts. Use the `frcn_cookie_notice_gated_script_handles` filter to change the list, or return an empty array to disable this.
 
+= Does FrontConsent work with PixelYourSite? =
+
+Yes. FrontConsent keeps PixelYourSite's script and its helper libraries inert and runs them only after the visitor accepts, so no pixel loads and no `pys_*` cookie is set before that. It also answers PixelYourSite's `pys_check_consent_by_gdpr` filter, so events PixelYourSite sends from the server (such as Meta Conversions API) wait for consent too. Use the `frcn_cookie_notice_pixelyoursite_consent` filter to change the decision per pixel.
+
 = What happens to analytics cookies when a visitor rejects or withdraws consent? =
 
-FrontConsent deletes them. Rejecting, withdrawing an earlier acceptance from the cookie icon, or visiting again after rejecting removes the known tracking cookies (Google Analytics `_ga`/`_ga_*`/`_gid`/`_gat*`, Google Ads `_gcl_*`, Meta Pixel `_fbp`/`_fbc`, Microsoft Clarity `_clck`/`_clsk`, Brevo `sib_cuid` and WooCommerce `sbjs_*`), including those set on the parent domain. Use the `frcn_cookie_notice_purge_cookies` filter to change the list; an entry ending in `*` matches a prefix.
+FrontConsent deletes them. Rejecting, withdrawing an earlier acceptance from the cookie icon, or visiting again after rejecting removes the known tracking cookies (Google Analytics `_ga`/`_ga_*`/`_gid`/`_gat*`, Google Ads `_gcl_*`, Meta Pixel `_fbp`/`_fbc`, Microsoft Clarity `_clck`/`_clsk`, Brevo `sib_cuid`, WooCommerce `sbjs_*` and PixelYourSite `pys_*`/`pysTrafficSource`/`last_pys*`/`pbid`), including those set on the parent domain. Use the `frcn_cookie_notice_purge_cookies` filter to change the list; an entry ending in `*` matches a prefix.
 
 = GTM4WP sends its own Consent Mode default. Is that a problem? =
 
