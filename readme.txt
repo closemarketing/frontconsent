@@ -58,6 +58,10 @@ Yes. WooCommerce's order attribution scripts (`sourcebuster-js` and `wc-order-at
 
 FrontConsent deletes them. Rejecting, withdrawing an earlier acceptance from the cookie icon, or visiting again after rejecting removes the known tracking cookies (Google Analytics `_ga`/`_ga_*`/`_gid`/`_gat*`, Google Ads `_gcl_*`, Meta Pixel `_fbp`/`_fbc`, Microsoft Clarity `_clck`/`_clsk`, Brevo `sib_cuid` and WooCommerce `sbjs_*`), including those set on the parent domain. Use the `frcn_cookie_notice_purge_cookies` filter to change the list; an entry ending in `*` matches a prefix.
 
+= Does FrontConsent work with the WP Consent API? =
+
+Yes. When the [WP Consent API](https://wordpress.org/plugins/wp-consent-api/) plugin is active, FrontConsent reports itself as an opt-in consent type and answers `wp_has_consent()` from the visitor's decision, so plugins that support the API wait for consent too. Functional cookies are always allowed; preferences, statistics and marketing only after the visitor accepts. The decision is also copied to the API in the browser on every page load and whenever the visitor accepts, rejects or withdraws. Without the WP Consent API installed, nothing changes.
+
 = GTM4WP sends its own Consent Mode default. Is that a problem? =
 
 FrontConsent already sends a denied default first. To avoid a second, conflicting default (GTM4WP can grant analytics storage), FrontConsent turns GTM4WP's own consent default off. Return false on the `frcn_cookie_notice_suppress_gtm4wp_consent_default` filter to keep it.
