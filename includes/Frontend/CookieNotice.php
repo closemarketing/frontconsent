@@ -86,9 +86,15 @@ class CookieNotice {
 			add_filter( 'rocket_delay_js_exclusions', array( $this, 'exclude_from_wp_rocket_delay_js' ) );
 		}
 
-		// Outside the ! is_admin() check: PixelYourSite also asks from admin-ajax.php
-		// requests, e.g. before sending a server-side event.
 		if ( $this->is_enabled() ) {
+			// WP Consent API: other plugins ask wp_has_consent() whether they
+			// may set cookies. Not limited to the frontend, since that check
+			// also runs in AJAX and REST requests.
+			add_filter( 'wp_get_consent_type', array( $this, 'filter_wp_consent_type' ) );
+			add_filter( 'wp_has_consent', array( $this, 'filter_wp_has_consent' ), 10, 2 );
+
+			// Outside the ! is_admin() check: PixelYourSite also asks from admin-ajax.php
+			// requests, e.g. before sending a server-side event.
 			add_filter( 'pys_check_consent_by_gdpr', array( $this, 'filter_pixelyoursite_consent' ), 10, 2 );
 		}
 
@@ -132,6 +138,49 @@ class CookieNotice {
 		$handles = apply_filters( 'frcn_cookie_notice_gated_script_handles', array( 'sourcebuster-js', 'wc-order-attribution', 'jquery-bind-first', 'js-cookie-pys', 'js-sha256', 'pys' ) );
 
 		return is_array( $handles ) ? array_map( 'strval', $handles ) : array();
+	}
+
+	/**
+	 * Extra Google Consent Mode settings sent with the default state:
+	 *
+	 * - wait_for_update: milliseconds Google tags wait for the visitor's
+	 *   stored or new decision before sending their first hit, so a tag that
+	 *   loads before this plugin's update still uses the right state.
+	 * - ads_data_redaction: while ad_storage is denied, ad click identifiers
+	 *   are removed from Google Ads and Floodlight requests.
+	 * - url_passthrough: while storage is denied, click identifiers (gclid,
+	 *   dclid…) are passed in the URL of internal links instead. Off by
+	 *   default: it changes the site's URLs.
+	 *
+	 * @return array{wait_for_update: int, ads_data_redaction: bool, url_passthrough: bool}
+	 */
+	public static function get_consent_mode_settings() {
+		/**
+		 * Filters the milliseconds Google tags wait for a consent update. 0 disables it.
+		 *
+		 * @param int $milliseconds Default 500.
+		 */
+		$wait_for_update = (int) apply_filters( 'frcn_cookie_notice_consent_mode_wait_for_update', 500 );
+
+		/**
+		 * Filters whether ad click identifiers are redacted while ad_storage is denied.
+		 *
+		 * @param bool $redact Default true.
+		 */
+		$ads_data_redaction = (bool) apply_filters( 'frcn_cookie_notice_consent_mode_ads_data_redaction', true );
+
+		/**
+		 * Filters whether click identifiers are passed through internal link URLs while storage is denied.
+		 *
+		 * @param bool $passthrough Default false.
+		 */
+		$url_passthrough = (bool) apply_filters( 'frcn_cookie_notice_consent_mode_url_passthrough', false );
+
+		return array(
+			'wait_for_update'    => max( 0, $wait_for_update ),
+			'ads_data_redaction' => $ads_data_redaction,
+			'url_passthrough'    => $url_passthrough,
+		);
 	}
 
 	/**
@@ -237,7 +286,9 @@ class CookieNotice {
 	 * Delayed until the first scroll or click, the banner's buttons do nothing
 	 * on that first click, a returning visitor's Consent Mode "granted" reaches
 	 * the tags after they have already fired, and leftover tracking cookies are
-	 * not cleared. Each pattern is matched against the whole <script> tag.
+	 * not cleared. The WP Consent API's script is excluded too: delayed, it
+	 * is missing when the visitor decides, so the decision never reaches it.
+	 * Each pattern is matched against the whole <script> tag.
 	 *
 	 * @param string[] $exclusions WP Rocket delay JS exclusion patterns.
 	 * @return string[]
@@ -253,6 +304,10 @@ class CookieNotice {
 				'frontconsent-consent-mode-default',
 				'frontconsent-consent-bootstrap',
 				'frcnCookieNotice',
+				// The WP Consent API's own script and its localized data: the
+				// banner copies each decision into it as soon as it is made.
+				'/wp-consent-api/assets/js/',
+				'wp-consent-api-js',
 			)
 		);
 	}
@@ -376,6 +431,61 @@ class CookieNotice {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Report FrontConsent's consent type to the WP Consent API.
+	 *
+	 * Nothing that needs consent runs before the visitor accepts, so it is
+	 * always opt-in.
+	 *
+	 * @return string
+	 */
+	public function filter_wp_consent_type() {
+		return 'optin';
+	}
+
+	/**
+	 * Answer the WP Consent API's wp_has_consent() from FrontConsent's own
+	 * decision rather than from the API's wp_consent_* cookies, which the
+	 * browser only writes once the page's script has run.
+	 *
+	 * Functional cookies never need consent. The other categories follow the
+	 * same tracking consent filter as the rest of the plugin; when an add-on
+	 * reports separate categories (a map such as array( 'analytics' => true,
+	 * 'marketing' => false )), statistics follows analytics, marketing
+	 * follows marketing, and preferences needs either of them.
+	 *
+	 * @param bool   $has_consent Whether the API found consent in its own cookie.
+	 * @param string $category    WP Consent API category: functional, preferences, statistics, statistics-anonymous or marketing.
+	 * @return bool
+	 */
+	public function filter_wp_has_consent( $has_consent, $category ) {
+		if ( 'functional' === $category ) {
+			return true;
+		}
+
+		$has_tracking_consent = (bool) apply_filters( 'frcn_cookie_notice_has_tracking_consent', 'accepted' === $this->get_consent() );
+
+		if ( ! $has_tracking_consent ) {
+			return false;
+		}
+
+		$allowed_categories = apply_filters( 'frcn_cookie_notice_allowed_tracking_categories', null );
+
+		if ( ! is_array( $allowed_categories ) ) {
+			return true;
+		}
+
+		if ( 'statistics' === $category || 'statistics-anonymous' === $category ) {
+			return ! empty( $allowed_categories['analytics'] );
+		}
+
+		if ( 'marketing' === $category ) {
+			return ! empty( $allowed_categories['marketing'] );
+		}
+
+		return ! empty( $allowed_categories['analytics'] ) || ! empty( $allowed_categories['marketing'] );
 	}
 
 	/**
@@ -536,6 +646,8 @@ class CookieNotice {
 			false
 		);
 
+		$consent_mode = self::get_consent_mode_settings();
+
 		wp_localize_script(
 			'frontconsent-cookie-notice',
 			'frcnCookieNotice',
@@ -558,6 +670,13 @@ class CookieNotice {
 				'isPolicyPage'   => $this->is_policy_page(),
 				'homeUrl'        => home_url( '/' ),
 				'purgeCookies'   => self::get_purge_cookie_patterns(),
+				// Same settings the wp_head default uses, for the CSP fallback
+				// in setConsentModeDefault().
+				'consentMode'    => array(
+					'waitForUpdate'    => $consent_mode['wait_for_update'],
+					'adsDataRedaction' => $consent_mode['ads_data_redaction'],
+					'urlPassthrough'   => $consent_mode['url_passthrough'],
+				),
 			)
 		);
 
@@ -896,7 +1015,11 @@ class CookieNotice {
 	 * @return void
 	 */
 	public function render_consent_mode_default() {
-		$cookie_name = $this->get_cookie_name();
+		$cookie_name        = $this->get_cookie_name();
+		$consent_mode       = self::get_consent_mode_settings();
+		$wait_for_update    = $consent_mode['wait_for_update'] > 0 ? 'state.wait_for_update = ' . (int) $consent_mode['wait_for_update'] . ';' : '';
+		$ads_data_redaction = $consent_mode['ads_data_redaction'] ? "gtag( 'set', 'ads_data_redaction', true );" : '';
+		$url_passthrough    = $consent_mode['url_passthrough'] ? "gtag( 'set', 'url_passthrough', true );" : '';
 
 		$code = "
 		window.dataLayer = window.dataLayer || [];
@@ -953,7 +1076,11 @@ class CookieNotice {
 				};
 			}
 
+			// Added last, so an add-on's state above keeps it too.
+			{$wait_for_update}
 			gtag( 'consent', 'default', state );
+			{$ads_data_redaction}
+			{$url_passthrough}
 		} )();
 		";
 
